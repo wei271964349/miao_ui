@@ -1,0 +1,28 @@
+# 本地编译和依赖缓存
+/*_objs/
+/ad15n_voice_toy_objs_*/
+__pycache__/
+*.pyc
+
+# SH55 链接和下载脚本生成的文件
+/app/post_build/sh55/app.map
+/app/post_build/sh55/sdk.elf
+/app/post_build/sh55/sdk.elf.*
+/app/post_build/sh55/sdk.lst
+/app/post_build/sh55/sdk.txt
+/app/post_build/sh55/sdk.symbol.txt
+/app/post_build/sh55/sdk.bin
+/app/post_build/sh55/app.bin
+/app/post_build/sh55/data.bin
+/app/post_build/sh55/debug_data.bin
+/app/post_build/sh55/lowpower_overlay.bin
+/app/post_build/sh55/voice_toy/app.bin
+/app/post_build/sh55/voice_toy/jl_isd.bin
+/app/post_build/sh55/voice_toy/jl_isd.fw
+
+# 本地编译对比输出、临时目录和日志
+/app/post_build/sh55/display_compare/
+/display_codec_*/
+/*_build.log
+/*.build.log
+/app/post_build/sh55/compare_*_build.log

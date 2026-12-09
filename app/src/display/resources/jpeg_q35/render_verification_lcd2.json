@@ -1,0 +1,16 @@
+{
+  "rendered_playback_frames": 210,
+  "checked_pixels_per_frame": 55040,
+  "window_offset_y": 34,
+  "lcd_mcus_per_transfer": 2,
+  "lcd_dma_submissions_per_frame": 110,
+  "lcd_command_bytes_per_frame": 715,
+  "rendered_rgb565_sha256": "4cfe6a0299c20d5ce6da98ca0411fb3001f92486174e7b39ab99d27bfd2d7ad3",
+  "dma_buffer_lifetime": "passed",
+  "widget_alpha_and_digits": "passed",
+  "hidden_widgets": "passed",
+  "widget_screen_edge_clipping": "passed",
+  "on_board_test": false,
+  "picture_sha256": "4436d40ed71e239e4a00fd6ff2e79c63a89d0a19ff0963ddfae7366ce8d1fe1e",
+  "widget_sha256": "8cdf436de659f5d8fda041be1f8dd18ee621c8fbcc2b37550e6b25a657d687b8"
+}
