@@ -1,3 +1,4 @@
+/* Resource selection supports the enhanced Q55 J444 pack. */
 #include "display_config.h"
 #if AD1X_DISPLAY_ONLY
 #include "display_assets.h"

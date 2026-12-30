@@ -342,7 +342,7 @@ static enum ui_draw_request ui_update_widget(struct ui_state *ui, const int *msg
         }
         break;
     case MSG_UI_SET_WIDGET_FRAME:
-        if ((widget->type == DISPLAY_WIDGET_IMAGE || widget->type == DISPLAY_WIDGET_Q55) &&
+        if ((widget->type == DISPLAY_WIDGET_IMAGE || ad1x_display_is_stream_widget(widget)) &&
             value < widget->image_count) {
             ui->widget_playing &= ~(1u << index);
             ui->widget_first_frame &= ~(1u << index);
@@ -353,7 +353,7 @@ static enum ui_draw_request ui_update_widget(struct ui_state *ui, const int *msg
         ui->widget_dirty |= ui_set_widget_pos(index, widget, value, (unsigned)msg[3]);
         break;
     case MSG_UI_SET_WIDGET_RANGE:
-        if ((widget->type == DISPLAY_WIDGET_IMAGE || widget->type == DISPLAY_WIDGET_Q55) &&
+        if ((widget->type == DISPLAY_WIDGET_IMAGE || ad1x_display_is_stream_widget(widget)) &&
             value <= (unsigned)msg[3] &&
             (unsigned)msg[3] < widget->image_count) {
             return ui_set_widget_range(ui, index, value, (unsigned)msg[3]);

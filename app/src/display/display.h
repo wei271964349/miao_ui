@@ -24,6 +24,7 @@ enum display_widget_type {
     DISPLAY_WIDGET_IMAGE,
     DISPLAY_WIDGET_NUMBER,
     DISPLAY_WIDGET_Q55,
+    DISPLAY_WIDGET_STREAM,
 };
 
 enum display_widget_value_source {
@@ -89,6 +90,8 @@ int ad1x_display_draw_with_overlay(const struct display_page *page, unsigned fra
                                   display_overlay_fn overlay, void *context);
 int ad1x_display_draw_q55_widget(const struct display_widget *widget, unsigned frame,
                                 display_overlay_fn overlay, void *context);
+/* 压缩控件使用当前资源包已有的解码器，first_image 指向压缩帧表。 */
+int ad1x_display_is_stream_widget(const struct display_widget *widget);
 void ad1x_display_compose_widget(uint8_t *out, unsigned left, unsigned top, unsigned width,
                                  unsigned height, const struct display_widget *widget,
                                  int x, int y, unsigned value);

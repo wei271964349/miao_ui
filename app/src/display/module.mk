@@ -8,8 +8,9 @@ ifneq ($(findstring -DCPU_SH55=1,$(DEFINES)),)
 LIBS += include_lib/liba/ARCH/pi32_lto/xw_ui_lib.a
 else
 XW_UI_SRC := ../../../ui_lib/src
+c_SRC_FILES += $(XW_UI_SRC)/jpeg444_draw.c
 INCLUDES += -I../../../ui_lib/include -I$(AD1X_DISPLAY_DIR)
 c_SRC_FILES += $(addprefix $(XW_UI_SRC)/,ui_huff565.c ui_fast565.c ui_deflate.c ui_webp.c ui_jpeg.c ui_indexed.c tjpgd/tjpgd.c uzlib/tinflate.c uzlib/crc32.c uzlib/adler32.c)
 S_SRC_FILES += $(XW_UI_SRC)/tjpgd/idct_pi32.S
-$(addprefix $(BUILD_DIR)/$(XW_UI_SRC)/,ui_huff565.c.o ui_fast565.c.o ui_deflate.c.o ui_webp.c.o ui_jpeg.c.o ui_indexed.c.o tjpgd/tjpgd.c.o uzlib/tinflate.c.o): CFLAGS += -O2
+$(addprefix $(BUILD_DIR)/$(XW_UI_SRC)/,jpeg444_draw.c.o ui_huff565.c.o ui_fast565.c.o ui_deflate.c.o ui_webp.c.o ui_jpeg.c.o ui_indexed.c.o tjpgd/tjpgd.c.o uzlib/tinflate.c.o): CFLAGS += -O2
 endif

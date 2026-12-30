@@ -89,6 +89,12 @@ static int decoder_strip(uint8_t *out, unsigned strip)
 
 #endif /* non-JPEG strip decoders */
 
+#if defined(DISPLAY_ASSET_JPEG_444) && AD1X_J444_FAST_OVERLAY
+#define J444_FAST_COMPOSE 1
+#else
+#define J444_FAST_COMPOSE 0
+#endif
+
 /*
  * UI 启动时调用。先核对链接进固件的背景和控件资源长度，再初始化显示端口
  * 和 LCD。返回 0 表示初始化成功，此后可以推送首帧。
@@ -105,11 +111,59 @@ int ad1x_display_init(void)
     return display_port_open() == 0 ? gc9307_init() : -1;
 }
 
+/* RGB565 resources already have the LCD byte order. Keep all reads inside
+ * the clipped rectangle, including odd-width or unaligned widget edges. */
+typedef uint32_t display_word_t __attribute__((may_alias));
+static void copy_rgb565_row(uint8_t *out, const uint8_t *src, unsigned pixels)
+{
+    if ((((uintptr_t)out | (uintptr_t)src) & 3u) == 0) {
+        display_word_t *dst = (display_word_t *)out;
+        const volatile display_word_t *in = (const volatile display_word_t *)src;
+        while (pixels >= 8) {
+            dst[0] = in[0];
+            dst[1] = in[1];
+            dst[2] = in[2];
+            dst[3] = in[3];
+            dst += 4;
+            in += 4;
+            pixels -= 8;
+        }
+        while (pixels >= 2) {
+            *dst++ = *in++;
+            pixels -= 2;
+        }
+        if (pixels) {
+            out = (uint8_t *)dst;
+            src = (const uint8_t *)in;
+            out[0] = src[0];
+            out[1] = src[1];
+        }
+    } else if (pixels) {
+        memcpy(out, src, pixels * 2u);
+    }
+}
+
+/* Exact round-to-nearest division for a weighted 5/6-bit component.
+ * The largest numerator including the rounding bias is 63*255+127. */
+static inline __attribute__((always_inline)) unsigned blend_component(unsigned fg, unsigned bg, unsigned a)
+{
+    unsigned v = bg * 255u + a * (fg - bg) + 127u;
+    return (v + 1u + (v >> 8)) >> 8;
+}
+
 static void blend_row(uint8_t *out, const uint8_t *rgb, const uint8_t *alpha, unsigned width)
 {
     for (unsigned x = 0; x < width; ++x, out += 2, rgb += 2) {
         unsigned a = alpha[x];
         if (a == 0) {
+#if J444_FAST_COMPOSE
+            /* 透明边缘不读取颜色，也不触碰背景。 */
+            while (x + 1 < width && alpha[x + 1] == 0) {
+                ++x;
+                out += 2;
+                rgb += 2;
+            }
+#endif
             continue;
         }
         if (a == 255) {
@@ -119,10 +173,20 @@ static void blend_row(uint8_t *out, const uint8_t *rgb, const uint8_t *alpha, un
         }
         unsigned fg = ((unsigned)rgb[0] << 8) | rgb[1];
         unsigned bg = ((unsigned)out[0] << 8) | out[1];
-        unsigned inv = 255 - a;
-        unsigned r = (a * (fg >> 11) + inv * (bg >> 11) + 127) / 255;
-        unsigned g = (a * ((fg >> 5) & 63) + inv * ((bg >> 5) & 63) + 127) / 255;
-        unsigned b = (a * (fg & 31) + inv * (bg & 31) + 127) / 255;
+#if J444_FAST_COMPOSE
+        /* 红蓝分居两个半字，最大加权值 8032，不会跨半字进位。 */
+        unsigned fg_rb = ((fg & 0xf800u) << 5) | (fg & 31u);
+        unsigned bg_rb = ((bg & 0xf800u) << 5) | (bg & 31u);
+        unsigned v = bg_rb * 255u + a * (fg_rb - bg_rb) + 0x007f007fu;
+        unsigned rb = (v + 0x00010001u + ((v >> 8) & 0x00ff00ffu)) >> 8;
+        unsigned r = rb >> 16;
+        unsigned b = rb & 31u;
+        unsigned g = blend_component((fg >> 5) & 63, (bg >> 5) & 63, a);
+#else
+        unsigned r = blend_component(fg >> 11, bg >> 11, a);
+        unsigned g = blend_component((fg >> 5) & 63, (bg >> 5) & 63, a);
+        unsigned b = blend_component(fg & 31, bg & 31, a);
+#endif
         out[0] = (r << 3) | (g >> 3);
         out[1] = (g << 5) | b;
     }
@@ -134,10 +198,6 @@ static void draw_widget_image(uint8_t *out, unsigned left, unsigned top, unsigne
                               unsigned height, const struct display_widget *widget,
                               int x, int y0, unsigned frame)
 {
-    const struct display_widget_image *image = &display_widget_images[widget->first_image + frame];
-    const uint8_t *rgb = ad1x_widget_data + image->rgb_offset;
-    const uint8_t *alpha = image->alpha_offset == UINT32_MAX ? NULL :
-                           ad1x_widget_data + image->alpha_offset;
     int first = (int)top > y0 ? (int)top : y0;
     int end = y0 + widget->height;
     int bottom = top + height;
@@ -146,7 +206,11 @@ static void draw_widget_image(uint8_t *out, unsigned left, unsigned top, unsigne
     int end_x = x + widget->width;
     int right = left + width;
     if (end_x > right) end_x = right;
-    if (first_x >= end_x) return;
+    if (first_x >= end_x || first >= end) return;
+    const struct display_widget_image *image = &display_widget_images[widget->first_image + frame];
+    const uint8_t *rgb = ad1x_widget_data + image->rgb_offset;
+    const uint8_t *alpha = image->alpha_offset == UINT32_MAX ? NULL :
+                           ad1x_widget_data + image->alpha_offset;
     unsigned count = end_x - first_x;
     for (int y = first; y < end; ++y) {
         unsigned offset = (y - y0) * widget->width + first_x - x;
@@ -154,7 +218,7 @@ static void draw_widget_image(uint8_t *out, unsigned left, unsigned top, unsigne
         if (alpha) {
             blend_row(row, rgb + offset * 2, alpha + offset, count);
         } else {
-            memcpy(row, rgb + offset * 2, count * 2);
+            copy_rgb565_row(row, rgb + offset * 2, count);
         }
     }
 }
@@ -163,7 +227,29 @@ void ad1x_display_compose_widget(uint8_t *out, unsigned left, unsigned top, unsi
                                  unsigned height, const struct display_widget *widget,
                                  int x, int y, unsigned value)
 {
-    if (widget->type == DISPLAY_WIDGET_Q55) {
+#if J444_FAST_COMPOSE
+    /* 先排除不相交的行，再处理控件类型和数字宽度。 */
+    if (!widget) {
+        return;
+    }
+    if (y >= (int)(top + height) || y <= (int)top - widget->height) {
+        return;
+    }
+    if (x >= (int)(left + width)) {
+        return;
+    }
+    int widget_width = widget->width;
+    if (widget->type == DISPLAY_WIDGET_NUMBER) {
+        widget_width *= widget->digits;
+    }
+    if (x <= (int)left - widget_width) {
+        return;
+    }
+    if (ad1x_display_is_stream_widget(widget)) {
+        return;
+    }
+#else
+    if (ad1x_display_is_stream_widget(widget)) {
         return;
     }
     const int widget_width = widget->type == DISPLAY_WIDGET_NUMBER ?
@@ -172,8 +258,19 @@ void ad1x_display_compose_widget(uint8_t *out, unsigned left, unsigned top, unsi
         x <= (int)left - widget_width || x >= (int)(left + width)) {
         return;
     }
+#endif
     if (widget->type == DISPLAY_WIDGET_NUMBER) {
         for (unsigned digit = widget->digits; digit > 0; --digit) {
+#if J444_FAST_COMPOSE
+            int digit_x = x + (int)((digit - 1) * widget->width);
+            if (digit_x + widget->width <= (int)left) {
+                break;
+            }
+            if (digit_x >= (int)(left + width)) {
+                value /= 10;
+                continue;
+            }
+#endif
             unsigned glyph = value % 10;
             if (!value && digit != widget->digits && !widget->leading_zero) {
                 glyph = 10;
@@ -238,7 +335,7 @@ static void paint_footer(uint8_t *output, unsigned x, unsigned y, unsigned width
     for (; row < row_end; ++row) {
         const uint8_t *source = footer + (row - footer_y) * DISPLAY_ROW_BYTES + x * 2;
         uint8_t *destination = output + (row - y) * width * 2;
-        memcpy(destination, source, width * 2);
+        copy_rgb565_row(destination, source, width);
     }
 }
 #endif
@@ -247,8 +344,14 @@ static int draw_jpeg_block(void *context, const uint16_t *pixels, unsigned x, un
                            unsigned width, unsigned height)
 {
     struct jpeg_render *render = context;
+#if defined(DISPLAY_ASSET_JPEG_444)
+    /* 444 每个 DMA 块为 64×8，缓冲按提交顺序交替（包括跨行）。 */
+    if (pixels != line_buffer[0] && pixels != line_buffer[1]) return 0;
+    uint8_t *out = (uint8_t *)pixels;
+#else
     uint8_t *out = (uint8_t *)line_buffer[(x / UI_JPEG_LCD_WIDTH) & 1];
     if ((const void *)out != pixels) return 0;
+#endif
 #ifdef DISPLAY_ASSET_STATIC_FOOTER_Y
     if (render->footer_mode == JPEG_FOOTER_SKIP_REST) {
         return 1;
@@ -268,20 +371,27 @@ static int draw_jpeg_block(void *context, const uint16_t *pixels, unsigned x, un
         }
     }
 #endif
+#if defined(DISPLAY_ASSET_JPEG_444) && DISPLAY_PROFILE_ENABLE && AD1X_DISPLAY_JPEG_PROFILE_STAGES
+    display_port_profile(DISPLAY_PROFILE_COMPOSE, 1);
+#endif
     if (render->overlay) render->overlay(render->context, out, x, y, width, height);
 #ifdef DISPLAY_ASSET_STATIC_FOOTER_Y
     if (render->footer_mode == JPEG_FOOTER_PAINT) {
         paint_footer(out, x, y, width, height);
     }
 #endif
-#if !AD1X_DISPLAY_JPEG_PROFILE_MCU_LOAD
+#if !AD1X_DISPLAY_JPEG_PROFILE_MCU_LOAD && !(defined(DISPLAY_ASSET_JPEG_444) && DISPLAY_PROFILE_ENABLE && AD1X_DISPLAY_JPEG_PROFILE_STAGES)
     display_port_profile(DISPLAY_PROFILE_DECODE, 0);
 #endif
+#if defined(DISPLAY_ASSET_JPEG_444) && DISPLAY_PROFILE_ENABLE && AD1X_DISPLAY_JPEG_PROFILE_STAGES
+    display_port_profile(DISPLAY_PROFILE_COMPOSE, 0);
+#else
     display_port_profile(DISPLAY_PROFILE_DMA, 1);
+#endif
     int result = gc9307_begin_rect(x, y, width, height);
     if (!result) result = display_port_dma_submit(out, width * height * 2);
     display_port_profile(DISPLAY_PROFILE_DMA, 0);
-#if !AD1X_DISPLAY_JPEG_PROFILE_MCU_LOAD
+#if !AD1X_DISPLAY_JPEG_PROFILE_MCU_LOAD && !(defined(DISPLAY_ASSET_JPEG_444) && DISPLAY_PROFILE_ENABLE && AD1X_DISPLAY_JPEG_PROFILE_STAGES)
     display_port_profile(DISPLAY_PROFILE_DECODE, 1);
 #endif
     display_port_watchdog();
@@ -294,23 +404,41 @@ static int draw_frame(const uint8_t *frame, size_t size, display_overlay_fn over
     struct jpeg_render render = {.overlay = overlay, .context = context};
 #ifdef DISPLAY_ASSET_STATIC_FOOTER_Y
     if (use_static_footer) {
+#if defined(DISPLAY_ASSET_JPEG_444)
+        /* 通用性能验证：每帧完整解码、完整送屏，底栏仅作为普通合成内容。 */
+        render.footer_mode = JPEG_FOOTER_PAINT;
+#else
         if (footer_on_screen) {
             render.footer_mode = JPEG_FOOTER_KEEP;
         } else {
             render.footer_mode = JPEG_FOOTER_PAINT;
         }
+#endif
     }
 #else
     (void)use_static_footer;
 #endif
     display_port_profile(DISPLAY_PROFILE_FRAME, 1);
-#if !AD1X_DISPLAY_JPEG_PROFILE_MCU_LOAD
+#if !AD1X_DISPLAY_JPEG_PROFILE_MCU_LOAD && !(defined(DISPLAY_ASSET_JPEG_444) && DISPLAY_PROFILE_ENABLE && AD1X_DISPLAY_JPEG_PROFILE_STAGES)
     display_port_profile(DISPLAY_PROFILE_DECODE, 1);
 #endif
+#if defined(DISPLAY_ASSET_JPEG_444)
+    int status = ui_jpeg444_draw_lcd(frame, size, line_buffer, draw_jpeg_block, &render);
+#else
     int status = ui_jpeg_draw_lcd(frame, size, line_buffer, draw_jpeg_block, &render);
+#endif
+#if defined(DISPLAY_ASSET_JPEG_444) && DISPLAY_PROFILE_ENABLE && AD1X_DISPLAY_JPEG_PROFILE_STAGES
+    /* Keep nonzero stage until the physically last DMA has completed. */
+    display_port_profile(DISPLAY_PROFILE_DMA, 1);
+    if (gc9307_end_frame() != 0) status = -1;
+    display_port_profile(DISPLAY_PROFILE_DMA, 0);
+    display_port_profile(DISPLAY_PROFILE_DECODE, 0);
+    display_port_profile(DISPLAY_PROFILE_FRAME, 0);
+#else
     display_port_profile(DISPLAY_PROFILE_DECODE, 0);
     if (gc9307_end_frame() != 0) status = -1;
     display_port_profile(DISPLAY_PROFILE_FRAME, 0);
+#endif
 #ifdef DISPLAY_ASSET_STATIC_FOOTER_Y
     footer_on_screen = use_static_footer && status == 0;
 #endif
@@ -420,7 +548,7 @@ int ad1x_display_draw_page(const struct display_page *page, unsigned frame,
     /* 最上方的不透明全屏控件提供底图，只合成它上面的控件。 */
     for (unsigned index = scene.count; index > 0; --index) {
         const struct display_widget *widget = &scene.widgets[index - 1];
-        if (widget->type == DISPLAY_WIDGET_Q55 && !scene.state[index - 1].hidden) {
+        if (ad1x_display_is_stream_widget(widget) && !scene.state[index - 1].hidden) {
             unsigned selected_frame = scene.state[index - 1].value;
             scene.widgets += index;
             scene.state += index;
@@ -432,13 +560,21 @@ int ad1x_display_draw_page(const struct display_page *page, unsigned frame,
     return ad1x_display_draw_with_overlay(page, frame, scene.count ? compose_rect : NULL, &scene);
 }
 
+int ad1x_display_is_stream_widget(const struct display_widget *widget)
+{
+    if (widget == NULL) {
+        return 0;
+    }
+    return widget->type == DISPLAY_WIDGET_Q55 || widget->type == DISPLAY_WIDGET_STREAM;
+}
+
 int ad1x_display_draw_q55_widget(const struct display_widget *widget, unsigned frame,
                                 display_overlay_fn overlay, void *context)
 {
-    if (DISPLAY_ASSET_CODEC != DISPLAY_CODEC_JPEG || widget == NULL) {
+    if (!ad1x_display_is_stream_widget(widget)) {
         return -1;
     }
-    if (widget->type != DISPLAY_WIDGET_Q55 || frame >= widget->image_count) {
+    if (frame >= widget->image_count) {
         return -1;
     }
     return draw_picture(widget->first_image + frame, overlay, context, 0);

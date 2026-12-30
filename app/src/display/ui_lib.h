@@ -69,6 +69,11 @@ int ui_jpeg_draw(const uint8_t *source, size_t size, ui_jpeg_output output, void
 int ui_jpeg_draw_lcd(const uint8_t *source, size_t size, uint16_t blocks[2][UI_JPEG_LCD_PIXELS],
                      ui_jpeg_output output, void *context);
 
+/* J444/PAL8 完整帧，输出 64×8 区域，末行高度为 4。缓冲及回调约定同上。 */
+int ui_jpeg444_draw_lcd(const uint8_t *source, size_t size,
+                        uint16_t blocks[2][UI_JPEG_LCD_PIXELS],
+                        ui_jpeg_output output, void *context);
+
 #endif
 #endif
 

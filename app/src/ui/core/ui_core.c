@@ -16,6 +16,12 @@ enum {
     UI_PAGE_SLOTS = 2,
     UI_BACKGROUND_COUNT = 2,
     UI_WIDGET_CAPACITY = DISPLAY_MAX_WIDGETS * UI_BACKGROUND_COUNT,
+#if AD1X_J444_COMPACT_RAM && AD1X_DISPLAY_USE_JPEG && AD1X_DISPLAY_JPEG_444 && AD1X_DISPLAY_JPEG_QUALITY == 55
+    UI_INLINE_WIDGETS = 16,
+#else
+    UI_INLINE_WIDGETS = DISPLAY_MAX_WIDGETS,
+#endif
+    UI_EXTRA_WIDGETS = UI_WIDGET_CAPACITY - UI_INLINE_WIDGETS,
 };
 
 struct ui_text {
@@ -46,7 +52,7 @@ struct ui_runtime_page {
     ui_page_t handle;
     ImageInfo_t picture;
     struct ui_background backgrounds[UI_BACKGROUND_COUNT];
-    struct ui_widget widgets[DISPLAY_MAX_WIDGETS];
+    struct ui_widget widgets[UI_INLINE_WIDGETS];
     struct ui_widget *extra;
     u8 widget_count;
     bool used;
@@ -55,7 +61,7 @@ struct ui_runtime_page {
 _Static_assert(sizeof(void *) != 4 || sizeof(struct ui_widget) == 16,
                "Legacy UI widget state exceeds its RAM budget");
 
-/* The displayed page and one staged page. Ordinary 32-widget pages use no heap. */
+/* 当前页和预备页各保留常用控件，超出后按页分配扩展区。 */
 static struct ui_runtime_page pages[UI_PAGE_SLOTS];
 static struct ui_runtime_page *presented_page;
 static disp_drv_t display;
@@ -91,8 +97,8 @@ static struct ui_runtime_page *allocate_page(void)
 
 static struct ui_widget *widget_at(struct ui_runtime_page *page, unsigned index)
 {
-    if (index < DISPLAY_MAX_WIDGETS) return &page->widgets[index];
-    return &page->extra[index - DISPLAY_MAX_WIDGETS];
+    if (index < UI_INLINE_WIDGETS) return &page->widgets[index];
+    return &page->extra[index - UI_INLINE_WIDGETS];
 }
 
 static void trim_widgets(struct ui_runtime_page *page, unsigned count)
@@ -101,7 +107,7 @@ static void trim_widgets(struct ui_runtime_page *page, unsigned count)
         struct ui_widget *widget = widget_at(page, --page->widget_count);
         if (widget->is_text) my_free(widget->text);
     }
-    if (page->widget_count <= DISPLAY_MAX_WIDGETS && page->extra) {
+    if (page->widget_count <= UI_INLINE_WIDGETS && page->extra) {
         my_free(page->extra);
         page->extra = NULL;
     }
@@ -204,8 +210,8 @@ static bool add_widget(struct ui_runtime_page *page, const struct display_widget
 {
     if (find_widget(page, resource->id)) return true;
     if (page->widget_count == UI_WIDGET_CAPACITY) return false;
-    if (page->widget_count == DISPLAY_MAX_WIDGETS && !page->extra) {
-        page->extra = my_malloc(DISPLAY_MAX_WIDGETS * sizeof(*page->extra), MM_NONE);
+    if (page->widget_count == UI_INLINE_WIDGETS && !page->extra) {
+        page->extra = my_malloc(UI_EXTRA_WIDGETS * sizeof(*page->extra), MM_NONE);
         if (!page->extra) return false;
     }
     u32 value = resource->initial;
@@ -385,7 +391,7 @@ static unsigned q55_overlay_start(struct ui_runtime_page *page, unsigned owner)
         if (widget->owner != 0 && widget->owner != owner) {
             continue;
         }
-        if (widget->resource->type == DISPLAY_WIDGET_Q55) {
+        if (ad1x_display_is_stream_widget(widget->resource)) {
             return index;
         }
     }
@@ -419,7 +425,7 @@ void ui_obj_img_set_src(ui_page_t *handle, img_id_t id, u16 num)
     }
     struct ui_widget *widget = find_widget(page, id);
     if (widget && !widget->is_text && num < widget->resource->image_count) {
-        if (widget->resource->type == DISPLAY_WIDGET_IMAGE || widget->resource->type == DISPLAY_WIDGET_Q55) {
+        if (widget->resource->type == DISPLAY_WIDGET_IMAGE || ad1x_display_is_stream_widget(widget->resource)) {
             widget->value = num;
         }
         widget->state &= ~UI_HIDDEN;
@@ -429,7 +435,7 @@ void ui_obj_img_set_src(ui_page_t *handle, img_id_t id, u16 num)
 void ui_obj_img_set_pos(ui_page_t *handle, img_id_t id, Rect_t pos)
 {
     struct ui_widget *widget = find_widget(runtime_page(handle), id);
-    if (widget && widget->resource->type != DISPLAY_WIDGET_Q55) {
+    if (widget && !ad1x_display_is_stream_widget(widget->resource)) {
         widget->x = MAX(INT16_MIN, MIN(pos.x, INT16_MAX));
         widget->y = MAX(INT16_MIN, MIN(pos.y, INT16_MAX));
     }
@@ -598,11 +604,76 @@ static void ui_draw_text(const struct ui_text *text, int x, int y, const Rect_t 
     }
 }
 
+#if AD1X_J444_OVERLAY_MAP && AD1X_DISPLAY_USE_JPEG && AD1X_DISPLAY_JPEG_444 && AD1X_DISPLAY_JPEG_QUALITY == 55
+#define UI_USE_TILE_MAP 1
+#else
+#define UI_USE_TILE_MAP 0
+#endif
+
 struct legacy_overlay {
     struct ui_runtime_page *page;
     unsigned owner;
     unsigned start;
+#if UI_USE_TILE_MAP
+    /* 64×8 送屏块，每行 5 位。只在本帧同步刷新期间有效。 */
+    u8 rows[(DISPLAY_HEIGHT + 7) / 8];
+#endif
 };
+
+#if UI_USE_TILE_MAP
+static void prepare_overlay_map(struct legacy_overlay *scene)
+{
+    for (unsigned i = scene->start; i < scene->page->widget_count; ++i) {
+        const struct ui_widget *widget = widget_at(scene->page, i);
+        if (widget->state & UI_HIDDEN) {
+            continue;
+        }
+        if (widget->owner && widget->owner != scene->owner) {
+            continue;
+        }
+        int width, height;
+        if (widget->is_text) {
+            const struct ui_text *text = widget->text;
+            if (!text || !text->value) {
+                continue;
+            }
+            unsigned count = 0;
+            while (count < UI_TEXT_MAX_CHARS && text->value[count]) {
+                ++count;
+            }
+            height = text->height;
+            width = ((height * 6 + 7) / 8) * (int)count;
+        } else {
+            const struct display_widget *resource = widget->resource;
+            if (!resource || ad1x_display_is_stream_widget(resource)) {
+                continue;
+            }
+            height = resource->height;
+            width = resource->width;
+            if (resource->type == DISPLAY_WIDGET_NUMBER) {
+                width *= resource->digits;
+            }
+        }
+        int left = MAX(0, widget->x);
+        int top = MAX(0, widget->y);
+        int right = MIN(DISPLAY_WIDTH, widget->x + width);
+        int bottom = MIN(DISPLAY_HEIGHT, widget->y + height);
+        if (left >= right || top >= bottom) {
+            continue;
+        }
+        unsigned columns = 0;
+        for (int col = left / 64; col <= (right - 1) / 64; ++col) {
+            columns |= 1u << col;
+        }
+        for (int row = top / 8; row <= (bottom - 1) / 8; ++row) {
+            scene->rows[row] |= columns;
+        }
+    }
+}
+
+/* 防止链接优化将字体和图片合成的大栈帧并入空块判断。 */
+__attribute__((noinline))
+#endif
 
 static void compose(void *context, uint8_t *pixels, unsigned x, unsigned y,
                     unsigned width, unsigned height)
@@ -623,6 +694,21 @@ static void compose(void *context, uint8_t *pixels, unsigned x, unsigned y,
     }
 }
 
+#if UI_USE_TILE_MAP
+static void compose_visible(void *context, uint8_t *pixels, unsigned x, unsigned y,
+                            unsigned width, unsigned height)
+{
+    const struct legacy_overlay *scene = context;
+    /* 仅 444 适配器使用此回调，坐标由 64×8 网格循环产生。 */
+    if (width == 64 && height <= 8 && (x & 63u) == 0 && (y & 7u) == 0) {
+        if (!(scene->rows[y / 8] & (1u << (x / 64)))) {
+            return;
+        }
+    }
+    compose(context, pixels, x, y, width, height);
+}
+#endif
+
 void ui_refr(disp_drv_t *disp)
 {
     if (!disp || disp->flushing || display_failed) return;
@@ -642,8 +728,16 @@ void ui_refr(disp_drv_t *disp)
         fps_start = now;
     }
     unsigned first_overlay = q55_overlay_start(page, layer + 1);
-    struct legacy_overlay scene = {page, layer + 1, first_overlay};
-    display_overlay_fn overlay = first_overlay < page->widget_count ? compose : NULL;
+    struct legacy_overlay scene = {.page = page, .owner = layer + 1, .start = first_overlay};
+    display_overlay_fn overlay = NULL;
+    if (first_overlay < page->widget_count) {
+#if UI_USE_TILE_MAP
+        prepare_overlay_map(&scene);
+        overlay = compose_visible;
+#else
+        overlay = compose;
+#endif
+    }
 #if AD1X_DISPLAY_TIMING
     u32 start = display_port_ticks_2ms();
 #endif

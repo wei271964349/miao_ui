@@ -137,6 +137,19 @@ int display_port_write(uint8_t byte)
 int display_port_dma_wait(void)
 {
     if (dma_pending) {
+#if AD1X_J444_DMA_READY && defined(CPU_SH55) && AD1X_DISPLAY_USE_JPEG && AD1X_DISPLAY_JPEG_444 && AD1X_DISPLAY_JPEG_QUALITY == 55
+        /* SPI1 is display-owned. Match the SH55 SDK pending/clear bits. */
+        if (!(JL_SPI1->CON & (1u << 15))) {
+            uint32_t start = display_port_ticks();
+            while (!(JL_SPI1->CON & (1u << 15))) {
+                if (display_port_ticks() - start >= 10) {
+                    return -1;
+                }
+                display_port_watchdog();
+            }
+        }
+        JL_SPI1->CON |= 1u << 14;
+#else
         uint32_t start = display_port_ticks();
         while (!spi_get_pending(SPI1)) {
             if (display_port_ticks() - start >= 10) {
@@ -145,6 +158,7 @@ int display_port_dma_wait(void)
             display_port_watchdog();
         }
         spi_clear_pending(SPI1);
+#endif
         dma_pending = 0;
     }
     return 0;
@@ -198,6 +212,14 @@ void display_port_watchdog(void)
 void display_port_profile(enum display_profile signal, int high)
 {
 #if DISPLAY_PROFILE_ENABLE
+    /* PA0/PA1/PA5: 010 color, 111 composition, 011 DMA, 010 return.
+     * Change all marker bits in one port write, preserving LCD control pins. */
+    if (signal == DISPLAY_PROFILE_COMPOSE) {
+        unsigned bits = (1u << 1) | (1u << 5);
+        if (high) bits |= 1u;
+        JL_PORTA->OUT = (JL_PORTA->OUT & ~0x23u) | bits;
+        return;
+    }
     const unsigned masks[] = {1u << 0, 1u << 1, 1u << 5};
     if (high) {
         JL_PORTA->OUT |= masks[signal];

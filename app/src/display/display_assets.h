@@ -25,7 +25,11 @@
 #include "resources/predict565/picture_index.h"
 #elif AD1X_DISPLAY_USE_JPEG
 #define DISPLAY_SELECTED_CODEC DISPLAY_CODEC_JPEG
-#if AD1X_DISPLAY_JPEG_QUALITY == 35
+#if AD1X_DISPLAY_JPEG_444 && AD1X_DISPLAY_JPEG_QUALITY == 55
+#define DISPLAY_PICTURE_BINARY "app/src/display/resources/jpeg_q55_444/pictures.bin"
+#define DISPLAY_WIDGET_BINARY "app/src/display/resources/jpeg_q55_444/widgets.bin"
+#include "resources/jpeg_q55_444/picture_index.h"
+#elif AD1X_DISPLAY_JPEG_QUALITY == 35
 #define DISPLAY_PICTURE_BINARY "app/src/display/resources/jpeg_q35/pictures.bin"
 #define DISPLAY_WIDGET_BINARY "app/src/display/resources/jpeg_q35/widgets.bin"
 #include "resources/jpeg_q35/picture_index.h"

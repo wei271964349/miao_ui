@@ -8,6 +8,7 @@ enum display_profile {
     DISPLAY_PROFILE_FRAME,
     DISPLAY_PROFILE_DECODE,
     DISPLAY_PROFILE_DMA,
+    DISPLAY_PROFILE_COMPOSE,
 };
 
 int display_port_open(void);

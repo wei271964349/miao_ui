@@ -16,4 +16,64 @@
 #if AD1X_DISPLAY_JPEG_PROFILE_MCU_LOAD != 0
 #error xw_ui_lib_JPEG_configuration_mismatch_AD1X_DISPLAY_JPEG_PROFILE_MCU_LOAD
 #endif
+#define XW_UI_LIB_HAS_JPEG444 1
+#if AD1X_DISPLAY_JPEG_444 && AD1X_DISPLAY_JPEG_QUALITY == 55
+#if !!(DISPLAY_PROFILE_ENABLE) != 1
+#error xw_ui_lib_J444_configuration_mismatch_DISPLAY_PROFILE_ENABLE
+#endif
+#if !!(AD1X_DISPLAY_JPEG_PROFILE_STAGES) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_DISPLAY_JPEG_PROFILE_STAGES
+#endif
+#if !!(AD1X_DISPLAY_JPEG_CLIP_LUT) != 0
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_DISPLAY_JPEG_CLIP_LUT
+#endif
+#if !!(AD1X_DISPLAY_JPEG_PACKED_CLIP) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_DISPLAY_JPEG_PACKED_CLIP
+#endif
+#if !!(AD1X_DISPLAY_JPEG_PAIR_WRITE) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_DISPLAY_JPEG_PAIR_WRITE
+#endif
+#if !!(AD1X_DISPLAY_JPEG_SINGLE_CHROMA) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_DISPLAY_JPEG_SINGLE_CHROMA
+#endif
+#if !!(AD1X_J444_AC_CURSOR) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_AC_CURSOR
+#endif
+#if !!(AD1X_J444_AXIS_IDCT) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_AXIS_IDCT
+#endif
+#if !!(AD1X_J444_COMPACT_RAM) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_COMPACT_RAM
+#endif
+#if !!(AD1X_J444_DC_FAST) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_DC_FAST
+#endif
+#if !!(AD1X_J444_DIRECT) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_DIRECT
+#endif
+#if !!(AD1X_J444_HUFF_FAST) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_HUFF_FAST
+#endif
+#if !!(AD1X_J444_LANES) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_LANES
+#endif
+#if !!(AD1X_J444_LAZY_CLEAR) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_LAZY_CLEAR
+#endif
+#if !!(AD1X_J444_PAIR_RGB) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_PAIR_RGB
+#endif
+#if !!(AD1X_J444_PI32_COLOR) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_PI32_COLOR
+#endif
+#if !!(AD1X_J444_REUSE_HEADER) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_REUSE_HEADER
+#endif
+#if !!(AD1X_J444_RGB_ASM) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_RGB_ASM
+#endif
+#if !!(AD1X_J444_SPARSE) != 1
+#error xw_ui_lib_J444_configuration_mismatch_AD1X_J444_SPARSE
+#endif
+#endif
 #endif

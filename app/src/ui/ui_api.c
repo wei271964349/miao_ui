@@ -251,12 +251,22 @@ void ui_page_main(void)
     if (frame_count == 0) {
         return;
     }
+    u16 loop_start = 1;
+#if AD1X_J444_TEST_MODE && AD1X_DISPLAY_USE_JPEG && AD1X_DISPLAY_JPEG_444 && AD1X_DISPLAY_JPEG_QUALITY == 55
+    /* A/B 都循环主页序号 0～31。短动画保持原逻辑。 */
+    if (frame_count >= 32) {
+        frame_count = 32;
+        loop_start = 0;
+        if (ui_main_var.ui_pic_index >= frame_count) {
+            ui_main_var.ui_pic_index = loop_start;
+        }
+    }
+#endif
     ui_obj_img_set_src(page, background_id, ui_main_var.ui_pic_index);
     ui_main_var.ui_pic_index++;
     if (ui_main_var.ui_pic_index >= frame_count) {
-        ui_main_var.ui_pic_index = 1;
+        ui_main_var.ui_pic_index = loop_start;
     }
-
 
 #ifdef UI_MAIN_IMAGE_02
     ui_obj_img_set_src(page, UI_MAIN_IMAGE_02, 1);
